@@ -1,0 +1,95 @@
+# Monitoring stack for ai-noc-lab: Zabbix (server, web UI, PostgreSQL), a
+# syslog collector, and (optional profile) the AI agent service.
+#
+# It joins the management network that Containerlab creates, so start the lab
+# first:  make up && make monitoring-up
+# Lab-only credentials throughout; nothing here is a real secret.
+name: ainoc-monitoring
+
+x-zabbix-db: &zabbix-db
+  DB_SERVER_HOST: postgres
+  POSTGRES_USER: zabbix
+  POSTGRES_PASSWORD: zabbix-lab
+  POSTGRES_DB: zabbix
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: zabbix
+      POSTGRES_PASSWORD: zabbix-lab
+      POSTGRES_DB: zabbix
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [internal]
+    restart: unless-stopped
+
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-7.4-latest
+    environment:
+      <<: *zabbix-db
+      ZBX_STARTPINGERS: "2"
+    depends_on: [postgres]
+    networks:
+      internal: {}
+      lab:
+        ipv4_address: 172.20.30.100
+    restart: unless-stopped
+
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.4-latest
+    environment:
+      <<: *zabbix-db
+      ZBX_SERVER_HOST: zabbix-server
+      PHP_TZ: UTC
+    ports:
+      - "8080:8080"          # UI: http://localhost:8080  (Admin / zabbix)
+    depends_on: [zabbix-server]
+    networks:
+      internal: {}
+      lab:
+        ipv4_address: 172.20.30.101
+    restart: unless-stopped
+
+  syslog:
+    build: ./syslog
+    image: ainoc/syslog-collector:0.1
+    volumes:
+      - ./data/syslog:/var/log/remote     # one file per device + network.log
+    networks:
+      lab:
+        ipv4_address: 172.20.30.102
+    restart: unless-stopped
+
+  # AI agent service: Zabbix webhook receiver + Slack approvals.
+  # Start with:  make agent-up   (needs agent/.env, see agent/README.md)
+  agent:
+    profiles: [agent]
+    build:
+      context: ..
+      dockerfile: agent/Dockerfile
+    image: ainoc/agent:0.1
+    env_file: ../agent/.env
+    environment:
+      ZABBIX_URL: http://zabbix-web:8080/api_jsonrpc.php
+      AINOC_SYSLOG_DIR: /var/log/remote
+      AINOC_AUDIT_LOG: /app/logs/audit.jsonl
+    volumes:
+      - ./data/syslog:/var/log/remote:ro
+      - agent-logs:/app/logs              # audit trail: make agent-audit
+    depends_on: [zabbix-web]
+    networks:
+      internal: {}
+      lab:
+        ipv4_address: 172.20.30.110
+    restart: unless-stopped
+
+networks:
+  internal: {}
+  lab:
+    name: ainoc-mgmt       # created by Containerlab (lab/ainoc.clab.yml)
+    external: true
+
+volumes:
+  pgdata: {}
+  agent-logs: {}

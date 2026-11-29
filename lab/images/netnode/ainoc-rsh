@@ -1,0 +1,157 @@
+#!/bin/sh
+# ainoc-rsh - restricted, read-only login shell for the "netops" account.
+#
+# The AI agent logs in with this account. Every command line is checked
+# against an allow-list before anything runs, so the account cannot change
+# configuration or reach a general-purpose shell, whatever the client sends.
+# Works interactively (Netmiko) and as "ssh host 'command'" (sshd runs -c).
+#
+# Keep these rules in step with agent/src/ainoc/commands.py, which applies the
+# same allow-list on the agent side before a command is ever sent.
+
+set -f                                  # never expand globs in arguments
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+VTYSH_PAGER=cat
+export PATH VTYSH_PAGER
+HOST=$(hostname)
+
+usage() {
+    cat <<'EOF'
+Allowed commands (all read-only):
+  show <...>                       FRR operational commands (vtysh)
+  ip addr | ip -br addr | ip link | ip -br link | ip -s link | ip route | ip neigh
+  ip route get <ip>
+  bridge vlan show | bridge link show | bridge fdb show
+  tc qdisc show | tc -s qdisc show
+  nft list ruleset
+  ps | top | uptime | netstat -lntu
+  ping <host> | traceroute <host>
+  dig [@server] <name> [type]
+  nc -z <host> <port>
+  curl -I <http-url>
+  logs [lines]                     last lines of this node's local syslog
+  help | exit
+EOF
+}
+
+deny() { echo "% Not allowed: $*"; return 1; }
+
+is_host() {    # IPv4/IPv6 address or DNS name, never an option
+    case "$1" in
+        '' | -* | *[!a-zA-Z0-9.:_-]*) return 1 ;;
+    esac
+    return 0
+}
+
+is_num() {
+    case "$1" in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    return 0
+}
+
+run() {
+    line=$1
+    case "$line" in
+        *[!a-zA-Z0-9\ ./:_=@,+-]*) deny "unsupported characters"; return ;;
+    esac
+    # Word splitting is intended here; globbing is disabled above.
+    # shellcheck disable=SC2086
+    set -- $line
+    [ $# -eq 0 ] && return 0
+
+    # Exact command lines
+    case "$*" in
+        "ip addr" | "ip -br addr" | "ip link" | "ip -br link" | "ip -s link" | \
+        "ip route" | "ip neigh" | \
+        "bridge vlan show" | "bridge link show" | "bridge fdb show" | \
+        "tc qdisc show" | "tc -s qdisc show" | \
+        "uptime" | "netstat -lntu")
+            "$@"; return ;;
+        "nft list ruleset")
+            doas /usr/sbin/nft list ruleset; return ;;
+        "ps")
+            ps -o pid,user,args; return ;;
+        "top")
+            top -bn1 | head -n 25; return ;;
+        "help" | "?")
+            usage; return 0 ;;
+        "exit" | "quit" | "logout")
+            exit 0 ;;
+    esac
+
+    # Commands with validated arguments
+    case "$1" in
+        show)
+            vtysh -c "$*" ;;
+        ping)
+            if [ $# -eq 2 ] && is_host "$2"; then
+                ping -c 3 -W 2 "$2"
+            else
+                deny "usage: ping <host>"
+            fi ;;
+        traceroute)
+            if [ $# -eq 2 ] && is_host "$2"; then
+                traceroute -n -w 2 -q 1 -m 12 "$2"
+            else
+                deny "usage: traceroute <host>"
+            fi ;;
+        ip)
+            if [ $# -eq 4 ] && [ "$2" = route ] && [ "$3" = get ] && is_host "$4"; then
+                ip route get "$4"
+            else
+                deny "$line (type 'help')"
+            fi ;;
+        dig)
+            shift
+            if [ $# -lt 1 ] || [ $# -gt 3 ]; then
+                deny "usage: dig [@server] <name> [type]"; return
+            fi
+            for arg in "$@"; do
+                case "$arg" in -*) deny "dig options are not allowed"; return ;; esac
+            done
+            dig +time=2 +tries=1 "$@" ;;
+        nc)
+            if [ $# -eq 4 ] && [ "$2" = -z ] && is_host "$3" && is_num "$4"; then
+                if nc -z -w 2 "$3" "$4"; then
+                    echo "tcp/$4 on $3: open"
+                else
+                    echo "tcp/$4 on $3: closed or filtered"
+                fi
+            else
+                deny "usage: nc -z <host> <port>"
+            fi ;;
+        curl)
+            if [ $# -eq 3 ] && [ "$2" = -I ]; then
+                case "$3" in
+                    http://* | https://*) curl -sS -I -m 5 "$3" ;;
+                    *) deny "only http:// or https:// URLs" ;;
+                esac
+            else
+                deny "usage: curl -I <url>"
+            fi ;;
+        logs)
+            n=${2:-50}
+            if [ $# -le 2 ] && is_num "$n" && [ "$n" -le 500 ]; then
+                tail -n "$n" /var/log/messages
+            else
+                deny "usage: logs [lines, max 500]"
+            fi ;;
+        *)
+            deny "$line (type 'help')" ;;
+    esac
+}
+
+# ssh host 'command'  ->  sshd runs: ainoc-rsh -c 'command'
+if [ "${1:-}" = "-c" ]; then
+    run "${2:-}"
+    exit $?
+fi
+
+# Interactive session. The prompt is deliberately distinctive so clients
+# (Netmiko) can't mistake command output for the prompt.
+while :; do
+    printf 'ainoc:%s$ ' "$HOST"
+    IFS= read -r line || exit 0
+    run "$line"
+done

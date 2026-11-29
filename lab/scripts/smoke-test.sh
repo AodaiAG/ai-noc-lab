@@ -36,10 +36,20 @@ port_blocked() {       # port_blocked <ip> <port>: TCP connect from client1 must
 snmp_sysname() {       # r1 polls r2 over the management network
     on r1 snmpget -v2c -c "$SNMP_COMMUNITY" -Oqv 172.20.30.12 1.3.6.1.2.1.1.5.0 | grep -q r2
 }
-ssh_netops() {         # netops logs in to r2 and lands in vtysh
+netops() {             # netops <mgmt-ip> <command>: run through the read-only shell
     on r1 sshpass -p "$NETOPS_PASSWORD" ssh -o StrictHostKeyChecking=no \
-        -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
-        netops@172.20.30.12 'show version' | grep -q FRRouting
+        -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 "netops@$1" "$2"
+}
+ssh_show()      { netops 172.20.30.12 'show version' | grep -q FRRouting; }
+ssh_no_config() { netops 172.20.30.12 'configure terminal' | grep -q 'Not allowed'; }
+ssh_no_shell()  { netops 172.20.30.12 'sh -c id' | grep -q 'Not allowed'; }
+ssh_nft_read()  { netops 172.20.30.14 'nft list ruleset' | grep -q 'table inet fw1'; }
+snmp_ospf() {          # OSPF neighbour count extend on r3 (expects 3)
+    on r1 snmpget -v2c -c "$SNMP_COMMUNITY" -Oqv 172.20.30.13 \
+        1.3.6.1.4.1.8072.1.3.2.3.1.1.9.111.115.112.102.95.102.117.108.108 | grep -q 3
+}
+zabbix_agents() {      # Zabbix agent listening on the servers and the probe
+    for ip in 172.20.30.31 172.20.30.32 172.20.30.41; do on r1 nc -z -w 2 "$ip" 10050 || return 1; done
 }
 
 # --- run ---------------------------------------------------------------------
@@ -69,7 +79,14 @@ check "fw1 blocks tcp/22 to web1"                 port_blocked 10.20.20.80 22
 
 echo "Management plane"
 check "SNMP: r1 reads sysName from r2"            snmp_sysname
-check "SSH: netops@r2 runs 'show version'"        ssh_netops
+check "SNMP: OSPF neighbour extend on r3 = 3"     snmp_ospf
+check "Zabbix agent up on dns1, web1, client1"    zabbix_agents
+
+echo "Read-only account (netops)"
+check "runs 'show version' on r2"                 ssh_show
+check "is refused 'configure terminal'"           ssh_no_config
+check "is refused a shell"                        ssh_no_shell
+check "can read fw1 rules (nft list ruleset)"     ssh_nft_read
 
 echo
 echo "$pass passed, $fail failed"

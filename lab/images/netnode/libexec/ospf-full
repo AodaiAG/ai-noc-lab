@@ -1,0 +1,5 @@
+#!/bin/sh
+# SNMP extend "ospf_full": number of OSPF neighbours in Full state.
+# Prints 0 when OSPF isn't running. Polled by Zabbix (AINOC OSPF template).
+n=$(vtysh -c 'show ip ospf neighbor' 2>/dev/null | grep -c 'Full')
+echo "${n:-0}"

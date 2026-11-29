@@ -1,0 +1,59 @@
+# Fault scenarios for evaluating the agent (ainoc fault / ainoc eval).
+#
+# Each step runs as:  docker exec clab-ainoc-<node> <argv...>
+# "expect" is the ground truth the diagnosis is scored against: the device
+# where the fault was introduced and the fault category.
+
+link-shutdown:
+  description: An engineer shuts down r2 eth2 (the r2-r3 link) by mistake.
+  inject:
+    - [r2, vtysh, -c, configure terminal, -c, interface eth2, -c, shutdown]
+  clear:
+    - [r2, vtysh, -c, configure terminal, -c, interface eth2, -c, no shutdown]
+  expect: { device: r2, category: interface_down }
+  # Expected alerts: interface down on r2 and r3, OSPF neighbours below expected on r2 and r3.
+
+ospf-hello-mismatch:
+  description: The OSPF hello interval on r1 eth2 is changed to 5s; r3 still uses 10s, so the adjacency drops.
+  inject:
+    - [r1, vtysh, -c, configure terminal, -c, interface eth2, -c, ip ospf hello-interval 5]
+  clear:
+    - [r1, vtysh, -c, configure terminal, -c, interface eth2, -c, no ip ospf hello-interval]
+  expect: { device: r1, category: ospf_misconfig }
+  # Expected alerts: OSPF neighbours below expected on r1 and r3 (after the 40s dead interval). Links stay up.
+
+dns-service-down:
+  description: The DNS server process on dns1 stops.
+  inject:
+    - [dns1, pkill, dnsmasq]
+  clear:
+    - [dns1, dnsmasq, --conf-file=/config/dnsmasq.conf]
+  expect: { device: dns1, category: service_down }
+  # Expected alerts: dnsmasq not running on dns1, DNS resolution failing from client1.
+
+firewall-blocks-dns:
+  description: A firewall change on fw1 drops DNS to dns1. The DNS server itself is healthy.
+  inject:
+    - [fw1, nft, insert, rule, inet, fw1, forward, ip, daddr, 10.20.10.53, udp, dport, "53", drop]
+  clear:
+    - [fw1, nft, -f, /config/nftables.nft]
+  expect: { device: fw1, category: firewall_block }
+  # Expected alerts: DNS resolution failing from client1 only.
+
+wan-latency:
+  description: 300 ms of delay on r3 eth3 (towards the firewall and servers).
+  inject:
+    - [r3, tc, qdisc, add, dev, eth3, root, netem, delay, 300ms]
+  clear:
+    - [r3, tc, qdisc, del, dev, eth3, root]
+  expect: { device: r3, category: latency }
+  # Expected alerts: high latency to web1 from client1.
+
+cpu-hog:
+  description: Two runaway processes pin the CPU on r2.
+  inject:
+    - [r2, sh, -c, "nohup yes >/dev/null 2>&1 & nohup yes >/dev/null 2>&1 &"]
+  clear:
+    - [r2, pkill, -x, "yes"]
+  expect: { device: r2, category: high_cpu }
+  # Expected alerts: high CPU on r2.

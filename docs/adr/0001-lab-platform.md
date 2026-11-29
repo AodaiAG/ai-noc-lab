@@ -34,13 +34,13 @@ dnsmasq and an HTTP server, so every node is managed and monitored the same way.
 - **Firewall:** pfSense (a FreeBSD VM) is replaced by a Linux node running nftables,
   which also routes between the server VLANs. Firewall scenarios such as "a rule
   change breaks DNS" still apply.
-- **Read-only access:** FRR has no per-user privilege levels, so read-only is enforced
-  in two places: the agent's SSH account has vtysh as its login shell (no Linux
-  shell), and the agent will only send allow-listed show and diagnostic commands
-  (phase 3).
+- **Read-only access:** FRR has no per-user privilege levels; any account that can run
+  vtysh can also configure the router. Read-only is therefore enforced with a
+  restricted login shell plus an agent-side allow-list
+  ([ADR 0002](0002-agent-safety.md)).
 - **CPU metrics:** containers share the WSL kernel, so HOST-RESOURCES-MIB CPU load is
-  the same on every node. CPU alerts will be treated as host-level; phase 2 decides
-  whether to add per-container metrics.
+  the same on every node. CPU is instead measured per container from its cgroup
+  counter, exposed through an SNMP extend.
 - **Upgrade paths that keep the same topology file:**
   - Arista cEOS (container, free registration): real switching CLI and role-based
     read-only users.

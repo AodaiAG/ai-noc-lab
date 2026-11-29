@@ -11,6 +11,9 @@ set -eu
 : "${SNMP_ALLOWED_NET:=172.20.30.0/24}"
 : "${SYSLOG_SERVER:=}"
 : "${NETOPS_PASSWORD:=netops-lab}"
+: "${NETADMIN_PASSWORD:=netadmin-lab}"
+: "${ZABBIX_AGENT:=no}"
+: "${ZABBIX_SERVER:=172.20.30.100}"
 
 # --- FRR configuration --------------------------------------------------------
 # Copied rather than mounted into /etc/frr, so nothing on the device can write
@@ -30,8 +33,8 @@ sysctl -qw net.ipv4.conf.all.rp_filter=0 || true
 sysctl -qw net.ipv4.conf.default.rp_filter=0 || true
 
 # --- Syslog -------------------------------------------------------------------
-# FRR and dnsmasq log to /dev/log. Keep a local copy in /var/log/messages and
-# forward to the collector (phase 2) when one is configured.
+# FRR, dnsmasq and the Zabbix agent log to /dev/log. Keep a local copy in
+# /var/log/messages and forward to the central collector when configured.
 if [ -n "$SYSLOG_SERVER" ]; then
     syslogd -O /var/log/messages -L -R "$SYSLOG_SERVER:514"
 else
@@ -45,12 +48,33 @@ agentAddress udp:161
 rocommunity $SNMP_COMMUNITY $SNMP_ALLOWED_NET
 sysLocation ai-noc-lab
 sysContact noc@lab.invalid
+extend ospf_full /usr/local/libexec/ainoc/ospf-full
+extend cpu_usec /usr/local/libexec/ainoc/cpu-usec
 EOF
 snmpd -Lsd -p /var/run/snmpd.pid
 
+# --- Zabbix agent: servers and the user probe only ----------------------------
+# Network devices are polled over SNMP, like real routers and switches.
+if [ "$ZABBIX_AGENT" = "yes" ]; then
+    mkdir -p /var/run/zabbix
+    chown zabbix:zabbix /var/run/zabbix
+    cat > /etc/zabbix/zabbix_agentd.conf <<EOF
+Server=$ZABBIX_SERVER
+Hostname=$(hostname)
+ListenPort=10050
+PidFile=/var/run/zabbix/zabbix_agentd.pid
+LogType=system
+Timeout=5
+EOF
+    zabbix_agentd -c /etc/zabbix/zabbix_agentd.conf
+fi
+
 # --- SSH ----------------------------------------------------------------------
 echo "netops:$NETOPS_PASSWORD" | chpasswd >/dev/null
+echo "netadmin:$NETADMIN_PASSWORD" | chpasswd >/dev/null
 ssh-keygen -A >/dev/null
-/usr/sbin/sshd -o UseDNS=no -o PermitRootLogin=no -o PasswordAuthentication=yes
+/usr/sbin/sshd -o UseDNS=no -o PermitRootLogin=no -o PasswordAuthentication=yes \
+    -o MaxAuthTries=3 -o AllowTcpForwarding=no -o AllowAgentForwarding=no \
+    -o X11Forwarding=no -o PermitTunnel=no
 
 exec /usr/lib/frr/docker-start
