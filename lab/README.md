@@ -29,7 +29,9 @@ graph TD
 | web1 | Web server (busybox httpd) | 172.20.30.32 | – | `setup.sh` |
 | client1 | End user, runs service probes | 172.20.30.41 | – | `setup.sh` |
 
-`172.20.30.100` is reserved for the syslog/Zabbix collector (phase 2).
+The monitoring stack joins the same network: Zabbix server `.100`, Zabbix web `.101`,
+syslog collector `.102`, AI agent `.110` (see [monitoring/](../monitoring/README.md)).
+dns1, web1 and client1 also run a Zabbix agent; the network devices are polled over SNMP.
 
 ## Data plane
 
@@ -56,8 +58,13 @@ is dropped and counted.
 |---|---|
 | Router CLI | `make cli-r1` (vtysh as root, full access) |
 | Linux shell | `make sh-fw1` |
-| SSH, read-only account | `netops` / `netops-lab` → lands directly in vtysh |
+| SSH, read-only (AI agent) | `netops` / `netops-lab` → [ainoc-rsh](images/netnode/ainoc-rsh), a restricted shell that only runs allow-listed read commands (type `help`) |
+| SSH, changes (after approval) | `netadmin` / `netadmin-lab` → vtysh |
 | SNMP v2c | community `ainoc-ro`, answered only from 172.20.30.0/24 |
+
+SSH has root login and all forwarding disabled. Try the restricted shell:
+`docker exec -it clab-ainoc-r1 ssh netops@172.20.30.12`, then `show ip ospf neighbor`
+(works) and `configure terminal` (refused).
 
 ## How node config works
 

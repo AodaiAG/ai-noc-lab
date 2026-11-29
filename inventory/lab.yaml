@@ -1,0 +1,89 @@
+# Source of truth for the lab: what exists, how it is connected, how it is
+# monitored. Read by Zabbix provisioning, the AI agent and the fault tests.
+# Must stay in step with lab/ainoc.clab.yml and the device configs.
+
+lab:
+  name: ainoc
+  container_prefix: clab-ainoc-
+  mgmt_subnet: 172.20.30.0/24
+
+monitoring:
+  zabbix_server: 172.20.30.100
+  zabbix_web: 172.20.30.101
+  syslog_collector: 172.20.30.102
+  agent_webhook: 172.20.30.110
+
+devices:
+  r1:
+    role: router
+    mgmt_ip: 172.20.30.11
+    loopback: 10.255.0.1
+    ospf_neighbors_expected: 2
+    interfaces:
+      eth1: { ip: 10.0.12.1/30, peer: r2:eth1 }
+      eth2: { ip: 10.0.13.1/30, peer: r3:eth1 }
+      eth3: { ip: 10.10.0.1/24, peer: client1:eth1, note: client LAN }
+  r2:
+    role: router
+    mgmt_ip: 172.20.30.12
+    loopback: 10.255.0.2
+    ospf_neighbors_expected: 2
+    interfaces:
+      eth1: { ip: 10.0.12.2/30, peer: r1:eth1 }
+      eth2: { ip: 10.0.23.1/30, peer: r3:eth2 }
+  r3:
+    role: router
+    mgmt_ip: 172.20.30.13
+    loopback: 10.255.0.3
+    ospf_neighbors_expected: 3
+    interfaces:
+      eth1: { ip: 10.0.13.2/30, peer: r1:eth2 }
+      eth2: { ip: 10.0.23.2/30, peer: r2:eth2 }
+      eth3: { ip: 10.0.34.1/30, peer: fw1:eth1 }
+  fw1:
+    role: firewall
+    mgmt_ip: 172.20.30.14
+    loopback: 10.255.0.4
+    ospf_neighbors_expected: 1
+    interfaces:
+      eth1: { ip: 10.0.34.2/30, peer: r3:eth3 }
+      eth2: { peer: sw1:eth1, note: 802.1Q trunk VLAN 10+20 }
+      eth2.10: { ip: 10.20.10.1/24, note: VLAN 10 gateway (dns1) }
+      eth2.20: { ip: 10.20.20.1/24, note: VLAN 20 gateway (web1) }
+  sw1:
+    role: switch
+    mgmt_ip: 172.20.30.21
+    interfaces:
+      eth1: { peer: fw1:eth2, note: trunk VLAN 10+20 }
+      eth2: { peer: dns1:eth1, note: access VLAN 10 }
+      eth3: { peer: web1:eth1, note: access VLAN 20 }
+  dns1:
+    role: server
+    mgmt_ip: 172.20.30.31
+    services: [dns]
+    interfaces:
+      eth1: { ip: 10.20.10.53/24, peer: sw1:eth2 }
+  web1:
+    role: server
+    mgmt_ip: 172.20.30.32
+    services: [web]
+    interfaces:
+      eth1: { ip: 10.20.20.80/24, peer: sw1:eth3 }
+  client1:
+    role: client
+    mgmt_ip: 172.20.30.41
+    interfaces:
+      eth1: { ip: 10.10.0.10/24, peer: r1:eth3 }
+
+services:
+  dns:
+    host: dns1
+    ip: 10.20.10.53
+    port: 53
+    process: dnsmasq
+    test_name: web1.lab.local
+  web:
+    host: web1
+    ip: 10.20.20.80
+    port: 80
+    process: httpd

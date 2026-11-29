@@ -30,8 +30,10 @@ topology:
         # Lab-only values, not real secrets.
         SNMP_COMMUNITY: ainoc-ro
         SNMP_ALLOWED_NET: 172.20.30.0/24
-        SYSLOG_SERVER: 172.20.30.100   # reserved for the syslog/Zabbix collector (phase 2)
-        NETOPS_PASSWORD: netops-lab
+        SYSLOG_SERVER: 172.20.30.102   # syslog collector (monitoring/)
+        ZABBIX_SERVER: 172.20.30.100   # Zabbix server (monitoring/)
+        NETOPS_PASSWORD: netops-lab     # read-only account used by the AI agent
+        NETADMIN_PASSWORD: netadmin-lab # change account, used only after Slack approval
 
   nodes:
     # --- core routers --------------------------------------------------------
@@ -76,6 +78,7 @@ topology:
     dns1:
       kind: linux
       mgmt-ipv4: 172.20.30.31
+      env: { ZABBIX_AGENT: "yes" }
       binds:
         - configs/common:/config-common:ro
         - configs/dns1:/config:ro
@@ -84,6 +87,7 @@ topology:
     web1:
       kind: linux
       mgmt-ipv4: 172.20.30.32
+      env: { ZABBIX_AGENT: "yes" }
       binds:
         - configs/common:/config-common:ro
         - configs/web1:/config:ro
@@ -92,6 +96,7 @@ topology:
     client1:
       kind: linux
       mgmt-ipv4: 172.20.30.41
+      env: { ZABBIX_AGENT: "yes" }
       binds:
         - configs/common:/config-common:ro
         - configs/client1:/config:ro

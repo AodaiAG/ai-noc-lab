@@ -1,0 +1,13 @@
+#!/bin/sh
+# SNMP extend "cpu_usec": CPU time used by this container, in microseconds.
+# A monotonic counter; Zabbix turns it into "% of one core" with
+# change-per-second preprocessing. Per-container on purpose: the usual
+# HOST-RESOURCES-MIB CPU load is the shared WSL/host kernel's, the same on
+# every node. cgroup v2 first, cgroup v1 as a fallback.
+if [ -r /sys/fs/cgroup/cpu.stat ]; then
+    awk '$1 == "usage_usec" { print $2 }' /sys/fs/cgroup/cpu.stat
+elif [ -r /sys/fs/cgroup/cpuacct/cpuacct.usage ]; then
+    echo $(( $(cat /sys/fs/cgroup/cpuacct/cpuacct.usage) / 1000 ))
+else
+    echo 0
+fi
