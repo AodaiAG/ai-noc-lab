@@ -1,0 +1,35 @@
+#!/usr/sbin/nft -f
+# fw1 forwarding policy: only the services below may reach the server VLANs.
+# Uses its own table and never flushes the whole ruleset, so the rules Docker
+# installs in this network namespace stay intact.
+
+define DNS1 = 10.20.10.53
+define WEB1 = 10.20.20.80
+define SERVER_NETS = { 10.20.10.0/24, 10.20.20.0/24 }
+
+# Make the load idempotent: create the table if missing, then replace it.
+table inet fw1
+delete table inet fw1
+
+table inet fw1 {
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+
+        ct state established,related accept
+        ct state invalid drop
+
+        # Troubleshooting traffic: ping and traceroute through the firewall
+        icmp type { echo-request, echo-reply, destination-unreachable, time-exceeded } accept
+        udp dport 33434-33534 accept comment "traceroute"
+
+        # Servers may open connections outward
+        ip saddr $SERVER_NETS accept
+
+        # Published services
+        ip daddr $DNS1 udp dport 53 accept comment "dns"
+        ip daddr $DNS1 tcp dport 53 accept comment "dns-tcp"
+        ip daddr $WEB1 tcp dport { 80, 443 } accept comment "web"
+
+        counter comment "default-drop"
+    }
+}

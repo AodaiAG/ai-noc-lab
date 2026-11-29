@@ -1,0 +1,21 @@
+# Containerlab runtime artefacts
+lab/clab-*/
+*.clab.yml.bak
+
+# Secrets (LLM and Slack tokens arrive in phase 3)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Editors / OS
+.idea/
+.DS_Store
+Thumbs.db

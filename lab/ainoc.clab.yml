@@ -1,0 +1,109 @@
+# ai-noc-lab - phase 1 topology
+#
+#   client1 --- r1 ------- r2
+#                 \       /
+#                  \     /
+#                    r3            OSPF area 0 (r1, r2, r3, fw1)
+#                    |
+#                   fw1            nftables + gateway for the server VLANs
+#                    |  802.1Q trunk (VLAN 10, 20)
+#                   sw1
+#                  /    \
+#              dns1      web1
+#           (VLAN 10)  (VLAN 20)
+#
+# Deploy from the repo root inside WSL/Linux:  make up
+# Addressing, credentials and useful commands: lab/README.md
+
+name: ainoc
+
+mgmt:
+  network: ainoc-mgmt
+  ipv4-subnet: 172.20.30.0/24
+  ipv6-subnet: 3fff:172:20:30::/64
+
+topology:
+  kinds:
+    linux:
+      image: ainoc/netnode:0.1
+      env:
+        # Lab-only values, not real secrets.
+        SNMP_COMMUNITY: ainoc-ro
+        SNMP_ALLOWED_NET: 172.20.30.0/24
+        SYSLOG_SERVER: 172.20.30.100   # reserved for the syslog/Zabbix collector (phase 2)
+        NETOPS_PASSWORD: netops-lab
+
+  nodes:
+    # --- core routers --------------------------------------------------------
+    r1:
+      kind: linux
+      mgmt-ipv4: 172.20.30.11
+      binds:
+        - configs/common:/config-common:ro
+        - configs/r1:/config:ro
+    r2:
+      kind: linux
+      mgmt-ipv4: 172.20.30.12
+      binds:
+        - configs/common:/config-common:ro
+        - configs/r2:/config:ro
+    r3:
+      kind: linux
+      mgmt-ipv4: 172.20.30.13
+      binds:
+        - configs/common:/config-common:ro
+        - configs/r3:/config:ro
+
+    # --- security / switching ------------------------------------------------
+    fw1:
+      kind: linux
+      mgmt-ipv4: 172.20.30.14
+      binds:
+        - configs/common:/config-common:ro
+        - configs/fw1:/config:ro
+      exec:
+        - sh /config/setup.sh
+    sw1:
+      kind: linux
+      mgmt-ipv4: 172.20.30.21
+      binds:
+        - configs/common:/config-common:ro
+        - configs/sw1:/config:ro
+      exec:
+        - sh /config/setup.sh
+
+    # --- servers and users ---------------------------------------------------
+    dns1:
+      kind: linux
+      mgmt-ipv4: 172.20.30.31
+      binds:
+        - configs/common:/config-common:ro
+        - configs/dns1:/config:ro
+      exec:
+        - sh /config/setup.sh
+    web1:
+      kind: linux
+      mgmt-ipv4: 172.20.30.32
+      binds:
+        - configs/common:/config-common:ro
+        - configs/web1:/config:ro
+      exec:
+        - sh /config/setup.sh
+    client1:
+      kind: linux
+      mgmt-ipv4: 172.20.30.41
+      binds:
+        - configs/common:/config-common:ro
+        - configs/client1:/config:ro
+      exec:
+        - sh /config/setup.sh
+
+  links:
+    - endpoints: ["r1:eth1", "r2:eth1"]       # 10.0.12.0/30
+    - endpoints: ["r1:eth2", "r3:eth1"]       # 10.0.13.0/30
+    - endpoints: ["r2:eth2", "r3:eth2"]       # 10.0.23.0/30
+    - endpoints: ["r3:eth3", "fw1:eth1"]      # 10.0.34.0/30
+    - endpoints: ["r1:eth3", "client1:eth1"]  # 10.10.0.0/24 client LAN
+    - endpoints: ["fw1:eth2", "sw1:eth1"]     # trunk, VLAN 10 + 20
+    - endpoints: ["sw1:eth2", "dns1:eth1"]    # access VLAN 10, 10.20.10.0/24
+    - endpoints: ["sw1:eth3", "web1:eth1"]    # access VLAN 20, 10.20.20.0/24

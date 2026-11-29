@@ -1,0 +1,9 @@
+# FRR daemons for every lab node. zebra, mgmtd, staticd and watchfrr always run;
+# anything not listed here as =yes stays off.
+ospfd=yes
+
+vtysh_enable=yes
+zebra_options="  -A 127.0.0.1 -s 90000000"
+mgmtd_options="  -A 127.0.0.1"
+ospfd_options="  -A 127.0.0.1"
+staticd_options="-A 127.0.0.1"
